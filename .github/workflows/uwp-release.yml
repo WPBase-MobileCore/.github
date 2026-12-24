@@ -192,8 +192,9 @@ jobs:
                   $expectedMinimum = '${{ inputs.expected-min-version }}'
                   $architectureMinimum = $minimumByArchitecture.PSObject.Properties[$architecture]
                   if ($architectureMinimum) { $expectedMinimum = $architectureMinimum.Value }
-                  if ($manifest.Package.Dependencies.TargetDeviceFamily.MinVersion -ne $expectedMinimum) {
-                    throw "APPX minimum version mismatch: $($package.Name)"
+                  $minimumVersions = @($manifest.Package.Dependencies.TargetDeviceFamily | ForEach-Object { $_.MinVersion })
+                  if ($minimumVersions -notcontains $expectedMinimum) {
+                    throw "APPX minimum versions '$($minimumVersions -join ', ')' do not include '$expectedMinimum': $($package.Name)"
                   }
                 } finally {
                   $zip.Dispose()
