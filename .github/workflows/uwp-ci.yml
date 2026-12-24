@@ -21,6 +21,11 @@ on:
         description: Required TargetDeviceFamily MinVersion in the produced package.
         required: true
         type: string
+      architecture-min-versions:
+        description: Optional JSON object mapping an architecture to its conditional MinVersion, for example {"ARM64":"10.0.16299.0"}.
+        required: false
+        type: string
+        default: '{}'
       test-command:
         description: Optional test command run before the package build.
         required: false
@@ -83,7 +88,7 @@ jobs:
           [xml]$manifest = Get-Content -LiteralPath $manifestPath -Raw
           $minimum = $manifest.Package.Dependencies.TargetDeviceFamily.MinVersion
           if ($minimum -ne '${{ inputs.expected-min-version }}') {
-            throw "Minimum version is '$minimum', expected '${{ inputs.expected-min-version }}'"
+            throw "Source minimum version is '$minimum', expected '${{ inputs.expected-min-version }}'"
           }
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
           if (!(Test-Path -LiteralPath $vswhere)) { throw 'vswhere.exe not found' }
@@ -167,8 +172,12 @@ jobs:
               throw "Package architecture is '$($packageManifest.Package.Identity.ProcessorArchitecture)', expected '$arch'"
             }
             $minimum = $packageManifest.Package.Dependencies.TargetDeviceFamily.MinVersion
-            if ($minimum -ne '${{ inputs.expected-min-version }}') {
-              throw "Package minimum version is '$minimum', expected '${{ inputs.expected-min-version }}'"
+            $expectedMinimum = '${{ inputs.expected-min-version }}'
+            $minimumByArch = ConvertFrom-Json '${{ inputs.architecture-min-versions }}'
+            $architectureMinimum = $minimumByArch.PSObject.Properties[$arch]
+            if ($architectureMinimum) { $expectedMinimum = $architectureMinimum.Value }
+            if ($minimum -ne $expectedMinimum) {
+              throw "Package minimum version is '$minimum', expected '$expectedMinimum' for $arch"
             }
           } finally {
             $zip.Dispose()

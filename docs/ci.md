@@ -23,6 +23,9 @@ dependency, package-layout, or compatibility verification.
 - Build ARM32 and x86 when those are the declared UWP targets.
 - Add ARM64 or x64 only when project metadata and documentation explicitly support
   them.
+- When an architecture has a conditional minimum version, pass
+  `architecture-min-versions` to `uwp-ci.yml` instead of raising the base manifest
+  minimum for every architecture.
 - Preserve the project's declared `TargetDeviceFamily/MinVersion` or Android
   `minSdk`. A CI toolchain change must not silently raise the minimum version.
 - Verify the produced package architecture and minimum version, not only the input
