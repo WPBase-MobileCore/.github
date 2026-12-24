@@ -55,6 +55,11 @@ on:
         required: false
         type: string
         default: '[]'
+      runner-labels:
+        description: JSON array of runner labels for the unsigned build.
+        required: false
+        type: string
+        default: '["windows-2022"]'
     secrets:
       UWP_PFX_BASE64:
         required: true
@@ -80,6 +85,7 @@ jobs:
       test-command: ${{ inputs.test-command }}
       build-script: ${{ inputs.build-script }}
       build-script-args: ${{ inputs.build-script-args }}
+      runner-labels: ${{ inputs.runner-labels }}
 
   publish:
     needs: build
@@ -136,18 +142,28 @@ jobs:
             if (!$signtool) { throw 'signtool.exe not found' }
             $packages = @(Get-ChildItem -LiteralPath 'unsigned' -Recurse -File -Filter '*.appx')
             if ($packages.Count -eq 0) { throw 'No APPX files were downloaded' }
+            $projectDir = Split-Path -Parent $env:PROJECT_PATH
+            if ([string]::IsNullOrEmpty($projectDir)) { $projectDir = '.' }
             [xml]$projectXml = Get-Content -LiteralPath $env:PROJECT_PATH -Raw
+            [xml]$sourceManifest = Get-Content -LiteralPath (Join-Path $projectDir 'Package.appxmanifest') -Raw
             $assembly = $projectXml.Project.PropertyGroup.AssemblyName |
               Where-Object { $_ } |
               Select-Object -First 1
             if (!$assembly) { $assembly = [IO.Path]::GetFileNameWithoutExtension($env:PROJECT_PATH) }
+            $identityName = $sourceManifest.Package.Identity.Name
             $architectures = @(ConvertFrom-Json $env:ARCHITECTURES_JSON)
             $minimumByArchitecture = ConvertFrom-Json $env:MINIMUM_VERSIONS_JSON
             $mainPackages = @()
             foreach ($architecture in $architectures) {
-              $matches = @($packages | Where-Object { $_.BaseName -like "$assembly*_$architecture.appx" })
+              $matches = @()
+              if ($identityName) {
+                $matches = @($packages | Where-Object { $_.BaseName -like "$identityName*_$architecture.appx" })
+              }
+              if ($matches.Count -eq 0) {
+                $matches = @($packages | Where-Object { $_.BaseName -like "$assembly*_$architecture.appx" })
+              }
               if ($matches.Count -ne 1) {
-                throw "Expected one main $architecture APPX for $assembly, found $($matches.Count)"
+                throw "Expected one main $architecture APPX for identity '$identityName' or assembly '$assembly', found $($matches.Count)"
               }
               $mainPackages += $matches[0]
             }
