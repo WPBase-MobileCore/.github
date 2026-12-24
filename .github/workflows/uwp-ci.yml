@@ -37,7 +37,7 @@ on:
         type: string
         default: ''
       build-script-args:
-        description: JSON array passed to the build script. Supports {arch}, {configuration}, {project-dir}, {msbuild}, and {target-sdk}.
+        description: JSON object of named parameters, or an array of alternating -Name and value pairs. Supports {arch}, {configuration}, {project-dir}, {msbuild}, and {target-sdk}.
         required: false
         type: string
         default: '[]'
@@ -127,14 +127,29 @@ jobs:
           $project = '${{ inputs.project }}'
           if ('${{ inputs.build-script }}' -ne '') {
             $script = Resolve-Path -LiteralPath '${{ inputs.build-script }}'
-            $scriptArgs = @(ConvertFrom-Json '${{ inputs.build-script-args }}')
-            $resolvedArgs = @($scriptArgs | ForEach-Object {
-              $_.Replace('{arch}', $arch).
-                  Replace('{configuration}', $configuration).
-                  Replace('{project-dir}', $env:PROJECT_DIR).
-                  Replace('{msbuild}', $env:MSBUILD_PATH).
-                  Replace('{target-sdk}', $env:UAP_SDK_VERSION)
-            })
+            $parsedArgs = ConvertFrom-Json '${{ inputs.build-script-args }}'
+            $scriptArgs = @{}
+            if ($parsedArgs -is [System.Collections.IList]) {
+              if ($parsedArgs.Count % 2 -ne 0) { throw 'build-script-args array must contain alternating -Name and value pairs' }
+              for ($index = 0; $index -lt $parsedArgs.Count; $index += 2) {
+                $name = [string]$parsedArgs[$index]
+                if (!$name.StartsWith('-')) { throw "Expected a parameter name, got '$name'" }
+                $scriptArgs[$name.TrimStart('-')] = [string]$parsedArgs[$index + 1]
+              }
+            } else {
+              foreach ($property in $parsedArgs.PSObject.Properties) {
+                $scriptArgs[$property.Name] = [string]$property.Value
+              }
+            }
+            $resolvedArgs = @{}
+            foreach ($name in $scriptArgs.Keys) {
+              $resolvedArgs[$name] = $scriptArgs[$name].
+                Replace('{arch}', $arch).
+                Replace('{configuration}', $configuration).
+                Replace('{project-dir}', $env:PROJECT_DIR).
+                Replace('{msbuild}', $env:MSBUILD_PATH).
+                Replace('{target-sdk}', $env:UAP_SDK_VERSION)
+            }
             & $script @resolvedArgs
           } else {
             $native = if ($configuration -eq 'Release') { 'true' } else { 'false' }

@@ -18,6 +18,10 @@ Projects with a specialized, working build script pass it to the reusable workfl
 or retain a dedicated workflow. Uniformity must not remove project-specific native
 dependency, package-layout, or compatibility verification.
 
+`build-script-args` accepts a JSON object of named parameters. An array of alternating
+`-Name` and value pairs is also accepted for existing callers; both forms are converted
+to a PowerShell hashtable before invocation so named script parameters bind correctly.
+
 ## Architecture and compatibility
 
 - Build ARM32 and x86 when those are the declared UWP targets.
