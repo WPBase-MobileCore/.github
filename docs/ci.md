@@ -40,6 +40,9 @@ to a PowerShell hashtable before invocation so named script parameters bind corr
   `minSdk`. A CI toolchain change must not silently raise the minimum version.
 - Verify the produced package architecture and minimum version, not only the input
   project configuration.
+- Manifests may declare multiple `TargetDeviceFamily` entries. Validation checks that
+  the required base or architecture-specific minimum is present without assuming a
+  single node or rewriting the manifest.
 
 ## Permissions, caching, and artifacts
 

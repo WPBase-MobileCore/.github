@@ -100,9 +100,9 @@ jobs:
           $manifestPath = Join-Path $projectDir 'Package.appxmanifest'
           if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "Manifest not found: $manifestPath" }
           [xml]$manifest = Get-Content -LiteralPath $manifestPath -Raw
-          $minimum = $manifest.Package.Dependencies.TargetDeviceFamily.MinVersion
-          if ($minimum -ne '${{ inputs.expected-min-version }}') {
-            throw "Source minimum version is '$minimum', expected '${{ inputs.expected-min-version }}'"
+          $minimumVersions = @($manifest.Package.Dependencies.TargetDeviceFamily | ForEach-Object { $_.MinVersion })
+          if ($minimumVersions -notcontains '${{ inputs.expected-min-version }}') {
+            throw "Source minimum versions '$($minimumVersions -join ', ')' do not include '${{ inputs.expected-min-version }}'"
           }
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
           if (!(Test-Path -LiteralPath $vswhere)) { throw 'vswhere.exe not found' }
@@ -208,13 +208,13 @@ jobs:
             if ($packageManifest.Package.Identity.ProcessorArchitecture -ne $arch) {
               throw "Package architecture is '$($packageManifest.Package.Identity.ProcessorArchitecture)', expected '$arch'"
             }
-            $minimum = $packageManifest.Package.Dependencies.TargetDeviceFamily.MinVersion
+            $minimumVersions = @($packageManifest.Package.Dependencies.TargetDeviceFamily | ForEach-Object { $_.MinVersion })
             $expectedMinimum = '${{ inputs.expected-min-version }}'
             $minimumByArch = ConvertFrom-Json '${{ inputs.architecture-min-versions }}'
             $architectureMinimum = $minimumByArch.PSObject.Properties[$arch]
             if ($architectureMinimum) { $expectedMinimum = $architectureMinimum.Value }
-            if ($minimum -ne $expectedMinimum) {
-              throw "Package minimum version is '$minimum', expected '$expectedMinimum' for $arch"
+            if ($minimumVersions -notcontains $expectedMinimum) {
+              throw "Package minimum versions '$($minimumVersions -join ', ')' do not include '$expectedMinimum' for $arch"
             }
           } finally {
             $zip.Dispose()
