@@ -157,10 +157,10 @@ jobs:
             foreach ($architecture in $architectures) {
               $matches = @()
               if ($identityName) {
-                $matches = @($packages | Where-Object { $_.BaseName -like "$identityName*_$architecture.appx" })
+                $matches = @($packages | Where-Object { $_.BaseName -like "$identityName*_$architecture" })
               }
               if ($matches.Count -eq 0) {
-                $matches = @($packages | Where-Object { $_.BaseName -like "$assembly*_$architecture.appx" })
+                $matches = @($packages | Where-Object { $_.BaseName -like "$assembly*_$architecture" })
               }
               if ($matches.Count -ne 1) {
                 throw "Expected one main $architecture APPX for identity '$identityName' or assembly '$assembly', found $($matches.Count)"

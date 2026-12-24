@@ -194,10 +194,10 @@ jobs:
           $identityName = $sourceManifest.Package.Identity.Name
           $main = @()
           if ($identityName) {
-            $main = @($packages | Where-Object { $_.BaseName -like "$identityName*_$arch.appx" })
+            $main = @($packages | Where-Object { $_.BaseName -like "$identityName*_$arch" })
           }
           if ($main.Count -eq 0) {
-            $main = @($packages | Where-Object { $_.BaseName -like "$assembly*_$arch.appx" })
+            $main = @($packages | Where-Object { $_.BaseName -like "$assembly*_$arch" })
           }
           if ($main.Count -ne 1) {
             throw "Expected one main $arch APPX for identity '$identityName' or assembly '$assembly', found $($main.Count)"
