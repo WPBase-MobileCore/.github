@@ -30,6 +30,12 @@ to a PowerShell hashtable before invocation so named script parameters bind corr
 - When an architecture has a conditional minimum version, pass
   `architecture-min-versions` to `uwp-ci.yml` instead of raising the base manifest
   minimum for every architecture.
+- Hosted `windows-2022` can build many legacy-minimum UWP projects with an installed
+  newer UAP SDK, but it does not include every legacy extension SDK. Projects that
+  require VS2017, UAP 15063, or the Windows Mobile Extension SDK must pass
+  `runner-labels` for an approved self-hosted runner rather than changing project
+  targets. The runner image, installed components, and native toolchain must be
+  documented and kept available.
 - Preserve the project's declared `TargetDeviceFamily/MinVersion` or Android
   `minSdk`. A CI toolchain change must not silently raise the minimum version.
 - Verify the produced package architecture and minimum version, not only the input

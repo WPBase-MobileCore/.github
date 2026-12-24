@@ -56,6 +56,11 @@ on:
         required: false
         type: string
         default: auto
+      runner-labels:
+        description: JSON array of runner labels. Use a legacy UWP self-hosted runner when the project requires VS2017/SDK15063/Windows Mobile Extension SDK.
+        required: false
+        type: string
+        default: '["windows-2022"]'
 
 permissions:
   contents: read
@@ -63,7 +68,7 @@ permissions:
 jobs:
   build:
     name: ${{ matrix.arch }} ${{ inputs.configuration }}
-    runs-on: windows-2022
+    runs-on: ${{ fromJSON(inputs.runner-labels) }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -178,6 +183,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [xml]$projectXml = Get-Content -LiteralPath '${{ inputs.project }}' -Raw
+          [xml]$sourceManifest = Get-Content -LiteralPath (Join-Path $env:PROJECT_DIR 'Package.appxmanifest') -Raw
           $assembly = $projectXml.Project.PropertyGroup.AssemblyName |
             Where-Object { $_ } |
             Select-Object -First 1
@@ -185,9 +191,16 @@ jobs:
           $arch = '${{ matrix.arch }}'
           $packages = @(Get-ChildItem -LiteralPath $env:PROJECT_DIR -Recurse -File -Filter '*.appx' |
             Where-Object { $_.FullName -match '\\AppPackages\\' })
-          $main = @($packages | Where-Object { $_.BaseName -like "$assembly*_$arch.appx" })
+          $identityName = $sourceManifest.Package.Identity.Name
+          $main = @()
+          if ($identityName) {
+            $main = @($packages | Where-Object { $_.BaseName -like "$identityName*_$arch" })
+          }
+          if ($main.Count -eq 0) {
+            $main = @($packages | Where-Object { $_.BaseName -like "$assembly*_$arch" })
+          }
           if ($main.Count -ne 1) {
-            throw "Expected one main $arch APPX for $assembly, found $($main.Count)"
+            throw "Expected one main $arch APPX for identity '$identityName' or assembly '$assembly', found $($main.Count)"
           }
           $zip = [IO.Compression.ZipFile]::OpenRead($main[0].FullName)
           try {
