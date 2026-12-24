@@ -1,0 +1,31 @@
+name: Infrastructure issue
+description: Report a problem with shared workflows, templates, or organization documentation.
+title: "[Infrastructure] "
+labels: [infrastructure]
+body:
+  - type: markdown
+    attributes:
+      value: Do not include credentials, private service configuration, or user data.
+  - type: input
+    id: workflow
+    attributes:
+      label: Affected workflow or document
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and evidence
+      description: Include a sanitized Actions URL or minimal reproduction.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Affected repositories and impact

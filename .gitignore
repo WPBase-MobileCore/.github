@@ -1,0 +1,11 @@
+# Local validation output
+__pycache__/
+.pytest_cache/
+.venv/
+gitleaks
+gitleaks.sarif
+actionlint
+
+# Operating system files
+.DS_Store
+Thumbs.db
