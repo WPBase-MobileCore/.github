@@ -1,0 +1,81 @@
+name: Reusable documentation CI
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: Python version.
+        required: false
+        type: string
+        default: '3.12'
+      requirements-file:
+        description: Optional requirements file.
+        required: false
+        type: string
+        default: ''
+      build-command:
+        description: Optional documentation generation command.
+        required: false
+        type: string
+        default: ''
+      validation-commands:
+        description: JSON array of validation commands.
+        required: false
+        type: string
+        default: '[]'
+      generated-path:
+        description: Optional generated path checked for drift after build.
+        required: false
+        type: string
+        default: ''
+      artifact-name:
+        description: Artifact name; empty to skip upload.
+        required: false
+        type: string
+        default: ''
+      artifact-path:
+        description: Newline-separated artifact paths.
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Install dependencies
+        if: ${{ inputs.requirements-file != '' }}
+        run: python -m pip install -r "${{ inputs.requirements-file }}"
+      - name: Build documentation
+        if: ${{ inputs.build-command != '' }}
+        run: ${{ inputs.build-command }}
+      - name: Validate documentation
+        if: ${{ inputs.validation-commands != '[]' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commands = @(ConvertFrom-Json '${{ inputs.validation-commands }}')
+          foreach ($command in $commands) {
+            Write-Host "Running: $command"
+            & pwsh -NoLogo -NoProfile -Command $command
+            if ($LASTEXITCODE -ne 0) { throw "Validation command failed: $command" }
+          }
+      - name: Check generated output drift
+        if: ${{ inputs.generated-path != '' }}
+        run: git diff --exit-code -- "${{ inputs.generated-path }}"
+      - name: Upload artifacts
+        if: ${{ inputs.artifact-name != '' && inputs.artifact-path != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.artifact-path }}
+          if-no-files-found: error
+          retention-days: 14

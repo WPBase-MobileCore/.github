@@ -1,0 +1,3 @@
+# Replace placeholders with accountable maintainers before merging.
+* {{CODEOWNER_TEAM_OR_USER}}
+/.github/ {{INFRASTRUCTURE_OWNER_TEAM_OR_USER}}

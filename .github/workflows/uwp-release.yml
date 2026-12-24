@@ -1,0 +1,175 @@
+name: Reusable protected UWP release
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: UWP project file relative to the repository root.
+        required: true
+        type: string
+      architectures:
+        description: JSON array of explicitly supported architectures.
+        required: false
+        type: string
+        default: '["ARM", "x86"]'
+      expected-min-version:
+        description: Required TargetDeviceFamily MinVersion.
+        required: true
+        type: string
+      publisher:
+        description: Expected certificate subject and APPX Publisher.
+        required: true
+        type: string
+      artifact-name:
+        description: Prefix used by the unsigned build artifacts.
+        required: false
+        type: string
+        default: uwp
+      dotnet-version:
+        description: .NET SDK used by restore.
+        required: false
+        type: string
+        default: 10.0.x
+      target-sdk:
+        description: UAP target SDK version, or auto.
+        required: false
+        type: string
+        default: auto
+    secrets:
+      UWP_PFX_BASE64:
+        required: true
+      UWP_PFX_PASSWORD:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ startsWith(github.ref, 'refs/tags/') && github.event_name != 'pull_request' }}
+    uses: ./.github/workflows/uwp-ci.yml
+    with:
+      project: ${{ inputs.project }}
+      architectures: ${{ inputs.architectures }}
+      configuration: Release
+      expected-min-version: ${{ inputs.expected-min-version }}
+      artifact-name: ${{ inputs.artifact-name }}
+      dotnet-version: ${{ inputs.dotnet-version }}
+      target-sdk: ${{ inputs.target-sdk }}
+
+  publish:
+    needs: build
+    if: ${{ startsWith(github.ref, 'refs/tags/') && github.event_name != 'pull_request' }}
+    runs-on: windows-2022
+    environment: release
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download unsigned packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.artifact-name }}-*
+          path: unsigned
+          merge-multiple: true
+
+      - name: Sign and verify packages
+        shell: pwsh
+        env:
+          UWP_PFX_BASE64: ${{ secrets.UWP_PFX_BASE64 }}
+          UWP_PFX_PASSWORD: ${{ secrets.UWP_PFX_PASSWORD }}
+          EXPECTED_PUBLISHER: ${{ inputs.publisher }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:UWP_PFX_BASE64) -or [string]::IsNullOrEmpty($env:UWP_PFX_PASSWORD)) {
+            throw 'Required release signing secrets are not configured'
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP ('mobilecore-' + [guid]::NewGuid().ToString('N') + '.pfx')
+          $signedRoot = Join-Path $env:RUNNER_TEMP 'mobilecore-signed'
+          New-Item -ItemType Directory -Path $signedRoot -Force | Out-Null
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:UWP_PFX_BASE64))
+            $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
+              $pfx, $env:UWP_PFX_PASSWORD,
+              [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+            $now = [DateTime]::UtcNow
+            if ($certificate.NotBefore.ToUniversalTime() -gt $now -or $certificate.NotAfter.ToUniversalTime() -le $now) {
+              throw 'Signing certificate is outside its validity period'
+            }
+            if ($certificate.Subject -ne $env:EXPECTED_PUBLISHER) {
+              throw "Certificate subject '$($certificate.Subject)' does not match expected Publisher '$($env:EXPECTED_PUBLISHER)'"
+            }
+            $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+            $signtool = Get-ChildItem -LiteralPath $sdkBin -Recurse -Filter signtool.exe |
+              Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+              Sort-Object { [version]$_.Directory.Parent.Name } |
+              Select-Object -Last 1
+            if (!$signtool) { throw 'signtool.exe not found' }
+            $packages = @(Get-ChildItem -LiteralPath 'unsigned' -Recurse -File -Filter '*.appx')
+            if ($packages.Count -eq 0) { throw 'No APPX files were downloaded' }
+            $releaseFiles = @()
+            foreach ($package in $packages) {
+              $destination = Join-Path $signedRoot $package.Name
+              Copy-Item -LiteralPath $package.FullName -Destination $destination -Force
+              $signature = Get-AuthenticodeSignature -LiteralPath $destination
+              if ($signature.Status -eq 'NotSigned') {
+                & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:UWP_PFX_PASSWORD `
+                  /tr http://timestamp.digicert.com /td SHA256 $destination
+                if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($package.Name)" }
+              }
+              & $signtool.FullName verify /pa /v $destination
+              if ($LASTEXITCODE -ne 0) { throw "Signature verification failed: $($package.Name)" }
+              Add-Type -AssemblyName System.IO.Compression.FileSystem
+              $zip = [IO.Compression.ZipFile]::OpenRead($destination)
+              try {
+                [xml]$manifest = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open()).ReadToEnd()
+                if ($manifest.Package.Identity.Publisher -ne $env:EXPECTED_PUBLISHER) {
+                  throw "APPX Publisher mismatch: $($package.Name)"
+                }
+                if ($manifest.Package.Dependencies.TargetDeviceFamily.MinVersion -ne '${{ inputs.expected-min-version }}') {
+                  throw "APPX minimum version mismatch: $($package.Name)"
+                }
+              } finally {
+                $zip.Dispose()
+              }
+              $releaseFiles += $destination
+            }
+            $checksums = Join-Path $signedRoot 'SHA256SUMS.txt'
+            $lines = @($releaseFiles | Sort-Object Name | ForEach-Object {
+              $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $($_.Name)"
+            })
+            [IO.File]::WriteAllLines($checksums, $lines, [Text.UTF8Encoding]::new($false))
+            'signed/' >> $env:GITHUB_ENV
+            Copy-Item -Path (Join-Path $signedRoot '*') -Destination signed -Recurse -Force
+          } finally {
+            if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx -Force }
+            if (Test-Path -LiteralPath $signedRoot) { Remove-Item -LiteralPath $signedRoot -Recurse -Force }
+            if (Test-Path variable:certificate) { $certificate.Dispose() }
+          }
+
+      - name: Upload signed release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}-signed-${{ github.ref_name }}
+          path: signed/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag --json tagName 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --verify-tag --title $tag --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+          }
+          $assets = @(Get-ChildItem -LiteralPath signed -File | ForEach-Object { $_.FullName })
+          gh release upload $tag @assets --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Release asset upload failed' }

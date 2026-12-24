@@ -1,0 +1,81 @@
+name: Reusable .NET CI
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: Project or solution to restore and build; empty to use build-command only.
+        required: false
+        type: string
+        default: ''
+      build-command:
+        description: Optional explicit build command.
+        required: false
+        type: string
+        default: ''
+      test-commands:
+        description: JSON array of test commands executed in order.
+        required: false
+        type: string
+        default: '[]'
+      configuration:
+        description: Build configuration.
+        required: false
+        type: string
+        default: Release
+      dotnet-version:
+        description: .NET SDK version.
+        required: false
+        type: string
+        default: 10.0.x
+      artifact-name:
+        description: Artifact name; empty to skip upload.
+        required: false
+        type: string
+        default: ''
+      artifact-path:
+        description: Newline-separated artifact paths.
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+      - name: Restore
+        if: ${{ inputs.project != '' }}
+        run: dotnet restore "${{ inputs.project }}"
+      - name: Build
+        if: ${{ inputs.build-command != '' }}
+        run: ${{ inputs.build-command }}
+      - name: Build project
+        if: ${{ inputs.build-command == '' && inputs.project != '' }}
+        run: dotnet build "${{ inputs.project }}" --configuration ${{ inputs.configuration }} --no-restore
+      - name: Test
+        if: ${{ inputs.test-commands != '[]' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commands = @(ConvertFrom-Json '${{ inputs.test-commands }}')
+          foreach ($command in $commands) {
+            Write-Host "Running: $command"
+            & pwsh -NoLogo -NoProfile -Command $command
+            if ($LASTEXITCODE -ne 0) { throw "Test command failed: $command" }
+          }
+      - name: Upload artifacts
+        if: ${{ inputs.artifact-name != '' && inputs.artifact-path != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.artifact-path }}
+          if-no-files-found: error
+          retention-days: 14

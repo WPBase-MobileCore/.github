@@ -1,0 +1,185 @@
+name: Reusable UWP CI
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: UWP project file relative to the repository root.
+        required: true
+        type: string
+      architectures:
+        description: JSON array of architectures explicitly supported by the project.
+        required: false
+        type: string
+        default: '["ARM", "x86"]'
+      configuration:
+        description: Build configuration.
+        required: false
+        type: string
+        default: Release
+      expected-min-version:
+        description: Required TargetDeviceFamily MinVersion in the produced package.
+        required: true
+        type: string
+      test-command:
+        description: Optional test command run before the package build.
+        required: false
+        type: string
+        default: ''
+      build-script:
+        description: Optional project build script; leave empty to invoke MSBuild directly.
+        required: false
+        type: string
+        default: ''
+      build-script-args:
+        description: JSON array passed to the build script. Supports {arch}, {configuration}, {project-dir}, {msbuild}, and {target-sdk}.
+        required: false
+        type: string
+        default: '[]'
+      artifact-name:
+        description: Prefix for uploaded unsigned artifacts.
+        required: false
+        type: string
+        default: uwp
+      dotnet-version:
+        description: .NET SDK used by optional tests and restore.
+        required: false
+        type: string
+        default: 10.0.x
+      target-sdk:
+        description: UAP target SDK version, or auto to select the oldest installed UAP SDK.
+        required: false
+        type: string
+        default: auto
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.arch }} ${{ inputs.configuration }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.architectures) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: Validate manifest and locate Windows toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = '${{ inputs.project }}'
+          if (!(Test-Path -LiteralPath $project -PathType Leaf)) { throw "Project not found: $project" }
+          $projectDir = Split-Path -Parent $project
+          $manifestPath = Join-Path $projectDir 'Package.appxmanifest'
+          if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "Manifest not found: $manifestPath" }
+          [xml]$manifest = Get-Content -LiteralPath $manifestPath -Raw
+          $minimum = $manifest.Package.Dependencies.TargetDeviceFamily.MinVersion
+          if ($minimum -ne '${{ inputs.expected-min-version }}') {
+            throw "Minimum version is '$minimum', expected '${{ inputs.expected-min-version }}'"
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (!(Test-Path -LiteralPath $vswhere)) { throw 'vswhere.exe not found' }
+          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' |
+            Where-Object { $_ -match '\\Bin\\MSBuild\.exe$' } |
+            Sort-Object { if ($_ -match '\\Bin\\') { 0 } else { 1 } } |
+            Select-Object -First 1
+          if (!$msbuild) { throw 'MSBuild with UWP workload not found' }
+          $uapRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Platforms\UAP'
+          if ('${{ inputs.target-sdk }}' -eq 'auto') {
+            $sdk = Get-ChildItem -LiteralPath $uapRoot -Directory |
+              Where-Object { Test-Path (Join-Path $_.FullName 'Platform.xml') } |
+              Sort-Object { [version]$_.Name } |
+              Select-Object -First 1
+          } else {
+            $sdk = Get-Item -LiteralPath (Join-Path $uapRoot '${{ inputs.target-sdk }}') -ErrorAction SilentlyContinue
+          }
+          if (!$sdk) { throw 'No compatible UAP SDK found' }
+          "MSBUILD_PATH=$msbuild" >> $env:GITHUB_ENV
+          "UAP_SDK_VERSION=$($sdk.Name)" >> $env:GITHUB_ENV
+          "PROJECT_DIR=$projectDir" >> $env:GITHUB_ENV
+          Write-Host "MSBuild: $msbuild"
+          Write-Host "UAP SDK: $($sdk.Name); minimum version: $minimum"
+
+      - name: Run tests
+        if: ${{ inputs.test-command != '' }}
+        shell: pwsh
+        run: ${{ inputs.test-command }}
+
+      - name: Restore and build unsigned package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $arch = '${{ matrix.arch }}'
+          $configuration = '${{ inputs.configuration }}'
+          $project = '${{ inputs.project }}'
+          if ('${{ inputs.build-script }}' -ne '') {
+            $script = Resolve-Path -LiteralPath '${{ inputs.build-script }}'
+            $scriptArgs = @(ConvertFrom-Json '${{ inputs.build-script-args }}')
+            $resolvedArgs = @($scriptArgs | ForEach-Object {
+              $_.Replace('{arch}', $arch).
+                  Replace('{configuration}', $configuration).
+                  Replace('{project-dir}', $env:PROJECT_DIR).
+                  Replace('{msbuild}', $env:MSBUILD_PATH).
+                  Replace('{target-sdk}', $env:UAP_SDK_VERSION)
+            })
+            & $script @resolvedArgs
+          } else {
+            $native = if ($configuration -eq 'Release') { 'true' } else { 'false' }
+            & $env:MSBUILD_PATH $project /restore /nologo /nr:false /v:minimal /m:1 `
+              /p:Configuration=$configuration `
+              /p:Platform=$arch `
+              /p:TargetPlatformVersion=$env:UAP_SDK_VERSION `
+              /p:UseDotNetNativeToolchain=$native `
+              /p:AppxPackageSigningEnabled=false `
+              /p:GenerateAppxPackageOnBuild=true
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Build failed for $arch" }
+
+      - name: Verify produced package metadata
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [xml]$projectXml = Get-Content -LiteralPath '${{ inputs.project }}' -Raw
+          $assembly = $projectXml.Project.PropertyGroup.AssemblyName |
+            Where-Object { $_ } |
+            Select-Object -First 1
+          if (!$assembly) { $assembly = [IO.Path]::GetFileNameWithoutExtension('${{ inputs.project }}') }
+          $arch = '${{ matrix.arch }}'
+          $packages = @(Get-ChildItem -LiteralPath $env:PROJECT_DIR -Recurse -File -Filter '*.appx' |
+            Where-Object { $_.FullName -match '\\AppPackages\\' })
+          $main = @($packages | Where-Object { $_.BaseName -like "$assembly*_$arch.appx" })
+          if ($main.Count -ne 1) {
+            throw "Expected one main $arch APPX for $assembly, found $($main.Count)"
+          }
+          $zip = [IO.Compression.ZipFile]::OpenRead($main[0].FullName)
+          try {
+            [xml]$packageManifest = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open()).ReadToEnd()
+            if ($packageManifest.Package.Identity.ProcessorArchitecture -ne $arch) {
+              throw "Package architecture is '$($packageManifest.Package.Identity.ProcessorArchitecture)', expected '$arch'"
+            }
+            $minimum = $packageManifest.Package.Dependencies.TargetDeviceFamily.MinVersion
+            if ($minimum -ne '${{ inputs.expected-min-version }}') {
+              throw "Package minimum version is '$minimum', expected '${{ inputs.expected-min-version }}'"
+            }
+          } finally {
+            $zip.Dispose()
+          }
+          Get-FileHash -LiteralPath $main[0].FullName -Algorithm SHA256 |
+            Format-List Algorithm, Hash, Path
+
+      - name: Upload unsigned packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}-${{ matrix.arch }}-${{ inputs.configuration }}-unsigned
+          path: ${{ env.PROJECT_DIR }}/**/AppPackages/**/*.appx
+          if-no-files-found: error
+          retention-days: 14

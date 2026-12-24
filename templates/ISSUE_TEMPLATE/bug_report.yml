@@ -1,0 +1,40 @@
+name: Bug report
+description: Report a reproducible problem with synthetic data only.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Do not include passwords, tokens, certificates, personal data, or private service details.
+  - type: input
+    id: version
+    attributes:
+      label: App and OS version
+      description: Include package version, device model, architecture, and OS build.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use the smallest safe sequence and synthetic data.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result and logs
+      description: Redact credentials, paths that identify users, and private endpoints.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Network conditions, installation source, and whether this is an upgrade.
