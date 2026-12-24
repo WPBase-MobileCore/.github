@@ -51,6 +51,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ inputs.dotnet-version }}
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.sln', '**/*.slnx', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
       - name: Restore
         if: ${{ inputs.project != '' }}
         run: dotnet restore "${{ inputs.project }}"

@@ -76,6 +76,14 @@ jobs:
         with:
           dotnet-version: ${{ inputs.dotnet-version }}
 
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('**/*.csproj', '**/*.sln', '**/*.slnx', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-${{ matrix.arch }}-
+
       - name: Validate manifest and locate Windows toolchain
         shell: pwsh
         run: |
@@ -83,6 +91,7 @@ jobs:
           $project = '${{ inputs.project }}'
           if (!(Test-Path -LiteralPath $project -PathType Leaf)) { throw "Project not found: $project" }
           $projectDir = Split-Path -Parent $project
+          if ([string]::IsNullOrEmpty($projectDir)) { $projectDir = '.' }
           $manifestPath = Join-Path $projectDir 'Package.appxmanifest'
           if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "Manifest not found: $manifestPath" }
           [xml]$manifest = Get-Content -LiteralPath $manifestPath -Raw
