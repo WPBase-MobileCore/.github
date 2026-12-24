@@ -1,0 +1,32 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.local.json
+*.pfx
+*.p12
+*.jks
+*.keystore
+
+# Build and test output
+bin/
+obj/
+AppPackages/
+.artifacts/
+packages/
+TestResults/
+*.user
+*.suo
+.vs/
+.idea/
+
+# Tool caches
+.gradle/
+local.properties
+__pycache__/
+.pytest_cache/
+node_modules/
+
+# Operating system files
+.DS_Store
+Thumbs.db

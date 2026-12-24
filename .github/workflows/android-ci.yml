@@ -1,0 +1,71 @@
+name: Reusable Android CI
+
+on:
+  workflow_call:
+    inputs:
+      java-version:
+        description: Java toolchain version.
+        required: false
+        type: string
+        default: '17'
+      sdk-packages:
+        description: JSON array of Android SDK packages to install.
+        required: false
+        type: string
+        default: '["platforms;android-36", "build-tools;35.0.0"]'
+      commands:
+        description: JSON array of Gradle tasks executed in order.
+        required: false
+        type: string
+        default: '["testDebugUnitTest", "assembleDebug", "lintDebug"]'
+      artifact-name:
+        description: Uploaded build artifact name.
+        required: false
+        type: string
+        default: android
+      artifact-path:
+        description: Newline-separated artifact paths.
+        required: false
+        type: string
+        default: |
+          app/build/outputs/apk/**/*.apk
+          app/build/outputs/bundle/**/*.aab
+          app/build/reports/
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packages = @(ConvertFrom-Json '${{ inputs.sdk-packages }}')
+          foreach ($package in $packages) {
+            & "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" $package
+            if ($LASTEXITCODE -ne 0) { throw "SDK package installation failed: $package" }
+          }
+      - name: Run Gradle verification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tasks = @(ConvertFrom-Json '${{ inputs.commands }}')
+          & ./gradlew @tasks --no-daemon --console=plain
+          if ($LASTEXITCODE -ne 0) { throw 'Gradle verification failed' }
+      - name: Upload build outputs and reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.artifact-path }}
+          if-no-files-found: error
+          retention-days: 14
