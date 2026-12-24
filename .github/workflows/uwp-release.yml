@@ -16,6 +16,11 @@ on:
         description: Required TargetDeviceFamily MinVersion.
         required: true
         type: string
+      architecture-min-versions:
+        description: Optional JSON object mapping an architecture to its conditional MinVersion.
+        required: false
+        type: string
+        default: '{}'
       publisher:
         description: Expected certificate subject and APPX Publisher.
         required: true
@@ -35,6 +40,21 @@ on:
         required: false
         type: string
         default: auto
+      test-command:
+        description: Optional pre-release test command.
+        required: false
+        type: string
+        default: ''
+      build-script:
+        description: Optional project build script used by the unsigned build.
+        required: false
+        type: string
+        default: ''
+      build-script-args:
+        description: JSON object or alternating -Name/value array for the build script.
+        required: false
+        type: string
+        default: '[]'
     secrets:
       UWP_PFX_BASE64:
         required: true
@@ -53,9 +73,13 @@ jobs:
       architectures: ${{ inputs.architectures }}
       configuration: Release
       expected-min-version: ${{ inputs.expected-min-version }}
+      architecture-min-versions: ${{ inputs.architecture-min-versions }}
       artifact-name: ${{ inputs.artifact-name }}
       dotnet-version: ${{ inputs.dotnet-version }}
       target-sdk: ${{ inputs.target-sdk }}
+      test-command: ${{ inputs.test-command }}
+      build-script: ${{ inputs.build-script }}
+      build-script-args: ${{ inputs.build-script-args }}
 
   publish:
     needs: build
@@ -81,6 +105,9 @@ jobs:
           UWP_PFX_BASE64: ${{ secrets.UWP_PFX_BASE64 }}
           UWP_PFX_PASSWORD: ${{ secrets.UWP_PFX_PASSWORD }}
           EXPECTED_PUBLISHER: ${{ inputs.publisher }}
+          PROJECT_PATH: ${{ inputs.project }}
+          ARCHITECTURES_JSON: ${{ inputs.architectures }}
+          MINIMUM_VERSIONS_JSON: ${{ inputs.architecture-min-versions }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:UWP_PFX_BASE64) -or [string]::IsNullOrEmpty($env:UWP_PFX_PASSWORD)) {
@@ -109,30 +136,52 @@ jobs:
             if (!$signtool) { throw 'signtool.exe not found' }
             $packages = @(Get-ChildItem -LiteralPath 'unsigned' -Recurse -File -Filter '*.appx')
             if ($packages.Count -eq 0) { throw 'No APPX files were downloaded' }
+            [xml]$projectXml = Get-Content -LiteralPath $env:PROJECT_PATH -Raw
+            $assembly = $projectXml.Project.PropertyGroup.AssemblyName |
+              Where-Object { $_ } |
+              Select-Object -First 1
+            if (!$assembly) { $assembly = [IO.Path]::GetFileNameWithoutExtension($env:PROJECT_PATH) }
+            $architectures = @(ConvertFrom-Json $env:ARCHITECTURES_JSON)
+            $minimumByArchitecture = ConvertFrom-Json $env:MINIMUM_VERSIONS_JSON
+            $mainPackages = @()
+            foreach ($architecture in $architectures) {
+              $matches = @($packages | Where-Object { $_.BaseName -like "$assembly*_$architecture.appx" })
+              if ($matches.Count -ne 1) {
+                throw "Expected one main $architecture APPX for $assembly, found $($matches.Count)"
+              }
+              $mainPackages += $matches[0]
+            }
             $releaseFiles = @()
             foreach ($package in $packages) {
               $destination = Join-Path $signedRoot $package.Name
               Copy-Item -LiteralPath $package.FullName -Destination $destination -Force
               $signature = Get-AuthenticodeSignature -LiteralPath $destination
-              if ($signature.Status -eq 'NotSigned') {
+              $isMainPackage = @($mainPackages | Where-Object { $_.FullName -eq $package.FullName }).Count -eq 1
+              if ($isMainPackage -and $signature.Status -eq 'NotSigned') {
                 & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:UWP_PFX_PASSWORD `
                   /tr http://timestamp.digicert.com /td SHA256 $destination
                 if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($package.Name)" }
               }
               & $signtool.FullName verify /pa /v $destination
               if ($LASTEXITCODE -ne 0) { throw "Signature verification failed: $($package.Name)" }
-              Add-Type -AssemblyName System.IO.Compression.FileSystem
-              $zip = [IO.Compression.ZipFile]::OpenRead($destination)
-              try {
-                [xml]$manifest = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open()).ReadToEnd()
-                if ($manifest.Package.Identity.Publisher -ne $env:EXPECTED_PUBLISHER) {
-                  throw "APPX Publisher mismatch: $($package.Name)"
+              if ($isMainPackage) {
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $zip = [IO.Compression.ZipFile]::OpenRead($destination)
+                try {
+                  [xml]$manifest = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open()).ReadToEnd()
+                  if ($manifest.Package.Identity.Publisher -ne $env:EXPECTED_PUBLISHER) {
+                    throw "APPX Publisher mismatch: $($package.Name)"
+                  }
+                  $architecture = $manifest.Package.Identity.ProcessorArchitecture
+                  $expectedMinimum = '${{ inputs.expected-min-version }}'
+                  $architectureMinimum = $minimumByArchitecture.PSObject.Properties[$architecture]
+                  if ($architectureMinimum) { $expectedMinimum = $architectureMinimum.Value }
+                  if ($manifest.Package.Dependencies.TargetDeviceFamily.MinVersion -ne $expectedMinimum) {
+                    throw "APPX minimum version mismatch: $($package.Name)"
+                  }
+                } finally {
+                  $zip.Dispose()
                 }
-                if ($manifest.Package.Dependencies.TargetDeviceFamily.MinVersion -ne '${{ inputs.expected-min-version }}') {
-                  throw "APPX minimum version mismatch: $($package.Name)"
-                }
-              } finally {
-                $zip.Dispose()
               }
               $releaseFiles += $destination
             }
@@ -162,13 +211,34 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHITECTURES_JSON: ${{ inputs.architectures }}
+          EXPECTED_MIN_VERSION: ${{ inputs.expected-min-version }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:GITHUB_REF_NAME
+          $architectures = @(ConvertFrom-Json $env:ARCHITECTURES_JSON) -join ', '
+          $notes = @"
+          ## MobileCore UWP release
+
+          - Source: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/commit/$env:GITHUB_SHA
+          - Tag: $tag
+          - Architectures: $architectures
+          - Base minimum system: $env:EXPECTED_MIN_VERSION
+          - Dependencies: required dependency APPX files are included alongside the main packages.
+          - Integrity: SHA256SUMS.txt covers every published package.
+          - Signing: production APPX signing and signature verification completed in the protected release environment.
+
+          CI package verification is not a substitute for device installation and upgrade validation. See the repository documentation for compatibility and known limitations.
+          "@
+          $notesFile = Join-Path $env:RUNNER_TEMP 'mobilecore-release-notes.md'
+          [IO.File]::WriteAllText($notesFile, $notes, [Text.UTF8Encoding]::new($false))
           gh release view $tag --json tagName 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --verify-tag --title $tag --generate-notes
+            gh release create $tag --verify-tag --title $tag --notes-file $notesFile
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+          } else {
+            gh release edit $tag --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw 'Release notes update failed' }
           }
           $assets = @(Get-ChildItem -LiteralPath signed -File | ForEach-Object { $_.FullName })
           gh release upload $tag @assets --clobber
