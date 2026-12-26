@@ -9,7 +9,7 @@ shared engineering standards, templates, and reusable GitHub Actions workflows.
 | --- | --- |
 | `profile/README.md` | Public organization profile shown on the GitHub organization page |
 | `AGENTS.md` | Shared rules for human and automated contributors |
-| `docs/` | CI, release, signing, security, and repository governance standards |
+| `docs/` | CI, release, signing, security, ecosystem delivery, and repository governance standards |
 | `templates/` | Opt-in repository foundation files; copy only after reviewing project facts and licensing |
 | `.github/workflows/` | Reusable workflows and validation for this repository |
 
@@ -39,5 +39,8 @@ workflow; do not replace a working build with a generic one merely for uniformit
 Open a pull request to run the organization infrastructure checks. Workflow changes
 must be validated against at least one real caller before they are considered ready
 for general use.
+
+See [ecosystem delivery](docs/ecosystem-delivery.md) for the native GitHub ledger,
+evidence fields, review labels, and update process.
 
 See [AGENTS.md](AGENTS.md) and the [engineering standards](docs/README.md).

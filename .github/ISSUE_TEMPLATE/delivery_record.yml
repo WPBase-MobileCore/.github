@@ -1,0 +1,126 @@
+name: Ecosystem delivery record
+description: Record a project's current version, compatibility, validation, and delivery evidence.
+title: "[Delivery] "
+labels: [ecosystem-delivery, delivery-needs-review]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use one current issue per repository. Link evidence; do not paste secrets, private URLs, user data, or signing material.
+        Projects keep independent versions and release cadences. Record unrun checks as not run.
+  - type: input
+    id: repository
+    attributes:
+      label: Repository
+      description: owner/repository
+    validations:
+      required: true
+  - type: dropdown
+    id: classification
+    attributes:
+      label: Classification
+      options:
+        - UWP client
+        - Android client
+        - Service
+        - SDK
+        - Documentation
+        - Infrastructure
+        - Archived
+    validations:
+      required: true
+  - type: dropdown
+    id: lifecycle
+    attributes:
+      label: Lifecycle
+      options:
+        - active
+        - paused
+        - archived
+    validations:
+      required: true
+  - type: input
+    id: owner
+    attributes:
+      label: Owner
+      description: Documented CODEOWNERS or maintainer.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Default branch and source commit
+      description: branch + full SHA + commit date
+    validations:
+      required: true
+  - type: input
+    id: source_version
+    attributes:
+      label: Source manifest/package version
+    validations:
+      required: true
+  - type: input
+    id: stable_release
+    attributes:
+      label: Stable release
+      description: tag + source commit + URL, or none
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility
+      description: Platforms, minimum OS, architectures, package identity, and migration constraints.
+    validations:
+      required: true
+  - type: textarea
+    id: candidates
+    attributes:
+      label: Active branches and candidate PRs
+      description: Include ahead/behind state and links; write none when absent.
+    validations:
+      required: true
+  - type: textarea
+    id: delivery_order
+    attributes:
+      label: Migration and deploy order
+      description: Dependencies, order, rollback, and previous known-good release.
+    validations:
+      required: true
+  - type: textarea
+    id: validation
+    attributes:
+      label: CI, signing, device, and store state
+      description: Exact Actions/Release URLs and not-run/partial/passed/failed states.
+    validations:
+      required: true
+  - type: textarea
+    id: blockers
+    attributes:
+      label: Owners and blockers
+      description: Related issues, external dependencies, and next action.
+    validations:
+      required: true
+  - type: textarea
+    id: completed_not_merged
+    attributes:
+      label: Completed but not merged or released
+      description: Branch/tag evidence and required maintainer decision; write none when absent.
+    validations:
+      required: true
+  - type: input
+    id: verified
+    attributes:
+      label: Last verified
+      description: YYYY-MM-DD
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Confirmation
+      options:
+        - label: I recorded independent project versions and did not claim unrun validation.
+          required: true
+        - label: I included no secrets, private URLs, signing material, or user data.
+          required: true
