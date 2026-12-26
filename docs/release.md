@@ -71,6 +71,20 @@ The default is `[]`, so existing callers do not gain a new required input. Every
 produced APPX is still signed, verified, checksummed and uploaded; the new check
 fails before signing when a declared dependency pattern has no match.
 
+Legacy toolchains can select an exact MSBuild executable without changing shared
+defaults:
+
+```yaml
+with:
+  runner-labels: '["self-hosted","Windows","UWP-2017"]'
+  msbuild-path: 'C:\Program Files (x86)\Microsoft Visual Studio\2017\Community\MSBuild\15.0\Bin\MSBuild.exe'
+```
+
+`msbuild-path` defaults to an empty string, which preserves `vswhere -latest`.
+When supplied, the path must exist and name `MSBuild.exe`; the release workflow
+passes it through to the unsigned build. This is preferable to changing the
+shared default when a legacy runner also has newer Visual Studio installations.
+
 ### Migration steps
 
 1. Merge the reviewed `.github` change after organization validation passes.

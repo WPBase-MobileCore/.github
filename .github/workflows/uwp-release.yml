@@ -70,6 +70,11 @@ on:
         required: false
         type: string
         default: '["windows-2022"]'
+      msbuild-path:
+        description: Optional full path to a specific MSBuild.exe for the unsigned build. Leave empty for vswhere -latest.
+        required: false
+        type: string
+        default: ''
     secrets:
       UWP_PFX_BASE64:
         required: true
@@ -96,6 +101,7 @@ jobs:
       build-script: ${{ inputs.build-script }}
       build-script-args: ${{ inputs.build-script-args }}
       runner-labels: ${{ inputs.runner-labels }}
+      msbuild-path: ${{ inputs.msbuild-path }}
 
   publish:
     needs: build

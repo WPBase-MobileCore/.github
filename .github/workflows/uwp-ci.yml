@@ -61,6 +61,11 @@ on:
         required: false
         type: string
         default: '["windows-2022"]'
+      msbuild-path:
+        description: Optional full path to a specific MSBuild.exe. Leave empty to use the existing vswhere -latest selection.
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -104,12 +109,22 @@ jobs:
           if ($minimumVersions -notcontains '${{ inputs.expected-min-version }}') {
             throw "Source minimum versions '$($minimumVersions -join ', ')' do not include '${{ inputs.expected-min-version }}'"
           }
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-          if (!(Test-Path -LiteralPath $vswhere)) { throw 'vswhere.exe not found' }
-          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' |
-            Where-Object { $_ -match '\\Bin\\MSBuild\.exe$' } |
-            Sort-Object { if ($_ -match '\\Bin\\') { 0 } else { 1 } } |
-            Select-Object -First 1
+          if ('${{ inputs.msbuild-path }}' -ne '') {
+            $msbuild = '${{ inputs.msbuild-path }}'
+            if (!(Test-Path -LiteralPath $msbuild -PathType Leaf)) {
+              throw "Configured MSBuild path not found: $msbuild"
+            }
+            if ([IO.Path]::GetFileName($msbuild) -ine 'MSBuild.exe') {
+              throw 'msbuild-path must point to a file named MSBuild.exe'
+            }
+          } else {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+            if (!(Test-Path -LiteralPath $vswhere)) { throw 'vswhere.exe not found' }
+            $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' |
+              Where-Object { $_ -match '\\Bin\\MSBuild\.exe$' } |
+              Sort-Object { if ($_ -match '\\Bin\\') { 0 } else { 1 } } |
+              Select-Object -First 1
+          }
           if (!$msbuild) { throw 'MSBuild with UWP workload not found' }
           $uapRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Platforms\UAP'
           if ('${{ inputs.target-sdk }}' -eq 'auto') {

@@ -68,6 +68,13 @@ def validate_local_references(errors: list[str]) -> None:
                 errors.append(f"{path.name}: job {job_id} references missing {uses}")
 
 
+def validate_release_passthrough(errors: list[str]) -> None:
+    release = load_yaml(WORKFLOWS / "uwp-release.yml")
+    build = (release.get("jobs") or {}).get("build") or {}
+    if (build.get("with") or {}).get("msbuild-path") != "${{ inputs.msbuild-path }}":
+        errors.append("uwp-release.yml: build job must pass msbuild-path through to uwp-ci.yml")
+
+
 def validate_caller(
     repo: str,
     branch: str,
@@ -146,8 +153,12 @@ def main() -> int:
         if not isinstance(call, dict):
             errors.append(f"{name}: missing workflow_call contract")
             continue
+        msbuild_path = (call.get("inputs") or {}).get("msbuild-path")
+        if not isinstance(msbuild_path, dict) or msbuild_path.get("required") or msbuild_path.get("default") != "":
+            errors.append(f"{name}: msbuild-path must be optional with an empty-string default")
         schemas[name] = {"workflow_call": call}
     validate_local_references(errors)
+    validate_release_passthrough(errors)
     checked = 0
     for repo, (branch, ci_file) in CALLERS.items():
         checked += validate_caller(repo, branch, ci_file, schemas, errors)
