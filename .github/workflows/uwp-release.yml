@@ -55,6 +55,16 @@ on:
         required: false
         type: string
         default: '[]'
+      required-dependencies:
+        description: JSON array of case-insensitive APPX file-name wildcard patterns that must be present in the build artifacts.
+        required: false
+        type: string
+        default: '[]'
+      release-notes-file:
+        description: Optional repository-relative Markdown file containing project-specific release notes.
+        required: false
+        type: string
+        default: 'RELEASE_NOTES.md'
       runner-labels:
         description: JSON array of runner labels for the unsigned build.
         required: false
@@ -114,6 +124,7 @@ jobs:
           PROJECT_PATH: ${{ inputs.project }}
           ARCHITECTURES_JSON: ${{ inputs.architectures }}
           MINIMUM_VERSIONS_JSON: ${{ inputs.architecture-min-versions }}
+          REQUIRED_DEPENDENCIES: ${{ inputs.required-dependencies }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:UWP_PFX_BASE64) -or [string]::IsNullOrEmpty($env:UWP_PFX_PASSWORD)) {
@@ -142,6 +153,16 @@ jobs:
             if (!$signtool) { throw 'signtool.exe not found' }
             $packages = @(Get-ChildItem -LiteralPath 'unsigned' -Recurse -File -Filter '*.appx')
             if ($packages.Count -eq 0) { throw 'No APPX files were downloaded' }
+            $requiredDependencies = @(ConvertFrom-Json $env:REQUIRED_DEPENDENCIES)
+            foreach ($pattern in $requiredDependencies) {
+              if ($pattern -isnot [string] -or [string]::IsNullOrWhiteSpace($pattern)) {
+                throw 'required-dependencies entries must be non-empty wildcard strings'
+              }
+              $matches = @($packages | Where-Object { $_.Name -like $pattern })
+              if ($matches.Count -eq 0) {
+                throw "Required dependency pattern '$pattern' did not match any downloaded APPX"
+              }
+            }
             $projectDir = Split-Path -Parent $env:PROJECT_PATH
             if ([string]::IsNullOrEmpty($projectDir)) { $projectDir = '.' }
             [xml]$projectXml = Get-Content -LiteralPath $env:PROJECT_PATH -Raw
@@ -167,6 +188,35 @@ jobs:
               }
               $mainPackages += $matches[0]
             }
+            $packageVersions = @()
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            foreach ($package in $mainPackages) {
+              $zip = [IO.Compression.ZipFile]::OpenRead($package.FullName)
+              try {
+                [xml]$manifest = [IO.StreamReader]::new($zip.GetEntry('AppxManifest.xml').Open()).ReadToEnd()
+                $packageVersions += [string]$manifest.Package.Identity.Version
+              } finally {
+                $zip.Dispose()
+              }
+            }
+            $uniqueVersions = @($packageVersions | Sort-Object -Unique)
+            if ($uniqueVersions.Count -ne 1 -or [string]::IsNullOrWhiteSpace($uniqueVersions[0])) {
+              throw "Main APPX versions must agree, found: $($packageVersions -join ', ')"
+            }
+            $packageVersion = $uniqueVersions[0]
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -notmatch '^v(\d+\.\d+\.\d+\.\d+)(?:-([0-9A-Za-z][0-9A-Za-z.-]*))?$') {
+              throw "Tag '$tag' must use v<package-version> or v<package-version>-<prerelease-suffix>"
+            }
+            $tagVersion = $Matches[1]
+            $tagSuffix = $Matches[2]
+            if ($tagVersion -ne $packageVersion) {
+              throw "Tag version '$tagVersion' does not match main APPX version '$packageVersion'"
+            }
+            $isPrerelease = -not [string]::IsNullOrEmpty($tagSuffix)
+            "PACKAGE_VERSION=$packageVersion" >> $env:GITHUB_ENV
+            "RELEASE_PRERELEASE=$($isPrerelease.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
+            "REQUIRED_DEPENDENCIES_JSON=$env:REQUIRED_DEPENDENCIES" >> $env:GITHUB_ENV
             $releaseFiles = @()
             foreach ($package in $packages) {
               $destination = Join-Path $signedRoot $package.Name
@@ -229,32 +279,86 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ARCHITECTURES_JSON: ${{ inputs.architectures }}
+          ARCHITECTURE_MIN_VERSIONS_JSON: ${{ inputs.architecture-min-versions }}
           EXPECTED_MIN_VERSION: ${{ inputs.expected-min-version }}
+          RELEASE_NOTES_FILE: ${{ inputs.release-notes-file }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:GITHUB_REF_NAME
           $architectures = @(ConvertFrom-Json $env:ARCHITECTURES_JSON) -join ', '
-          $notes = @"
-          ## MobileCore UWP release
+          $requiredDependencies = @(ConvertFrom-Json $env:REQUIRED_DEPENDENCIES_JSON)
+          $dependencyNotes = if ($requiredDependencies.Count -eq 0) {
+            'No additional dependency patterns declared; all produced APPX files are published.'
+          } else {
+            "Required patterns verified: $($requiredDependencies -join ', ')."
+          }
+          $minimumByArchitecture = ConvertFrom-Json $env:ARCHITECTURE_MIN_VERSIONS_JSON
+          $conditionalMinimums = @($minimumByArchitecture.PSObject.Properties | ForEach-Object {
+            "$($_.Name)=$($_.Value)"
+          }) -join ', '
+          $releaseType = if ($env:RELEASE_PRERELEASE -eq 'true') { 'prerelease' } else { 'stable' }
+          $markerStart = '<!-- mobilecore-release-evidence:start -->'
+          $markerEnd = '<!-- mobilecore-release-evidence:end -->'
+          $evidence = @"
+          $markerStart
+          ## MobileCore release evidence
 
           - Source: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/commit/$env:GITHUB_SHA
           - Tag: $tag
+          - Package version: $env:PACKAGE_VERSION
+          - Release type: $releaseType
           - Architectures: $architectures
           - Base minimum system: $env:EXPECTED_MIN_VERSION
-          - Dependencies: required dependency APPX files are included alongside the main packages.
+          - Conditional minimum systems: $(if ($conditionalMinimums) { $conditionalMinimums } else { 'none' })
+          - Dependencies: $dependencyNotes
           - Integrity: SHA256SUMS.txt covers every published package.
           - Signing: production APPX signing and signature verification completed in the protected release environment.
 
           CI package verification is not a substitute for device installation and upgrade validation. See the repository documentation for compatibility and known limitations.
+          $markerEnd
           "@
+          $existingNotes = ''
+          gh release view $tag --json body --jq .body 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $existingNotes = (gh release view $tag --json body --jq .body 2>$null) -join "`n"
+            $startIndex = $existingNotes.IndexOf($markerStart, [StringComparison]::Ordinal)
+            $endIndex = $existingNotes.IndexOf($markerEnd, [StringComparison]::Ordinal)
+            if ($startIndex -ge 0 -and $endIndex -gt $startIndex) {
+              $endIndex += $markerEnd.Length
+              $existingNotes = $existingNotes.Remove($startIndex, $endIndex - $startIndex)
+            } elseif ($existingNotes -match '(?s)\A\s*## MobileCore UWP release\s*\r?\n' -and
+                       $existingNotes.Contains('- Source:') -and
+                       $existingNotes.Contains('- Signing:')) {
+              # Remove notes produced by the previous workflow version, which had no markers.
+              $existingNotes = ''
+            }
+          }
+          $projectNotes = $existingNotes.Trim()
+          if ([string]::IsNullOrWhiteSpace($projectNotes)) {
+            $repositoryRoot = [IO.Path]::GetFullPath($PWD)
+            $notesPath = [IO.Path]::GetFullPath((Join-Path $repositoryRoot $env:RELEASE_NOTES_FILE))
+            if (-not $notesPath.StartsWith($repositoryRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+              throw 'release-notes-file must stay inside the repository'
+            }
+            if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
+              $projectNotes = (Get-Content -LiteralPath $notesPath -Raw).Trim()
+            }
+          }
+          $notes = if ([string]::IsNullOrWhiteSpace($projectNotes)) {
+            $evidence.Trim()
+          } else {
+            "$projectNotes`n`n$evidence"
+          }
           $notesFile = Join-Path $env:RUNNER_TEMP 'mobilecore-release-notes.md'
           [IO.File]::WriteAllText($notesFile, $notes, [Text.UTF8Encoding]::new($false))
           gh release view $tag --json tagName 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --verify-tag --title $tag --notes-file $notesFile
+            $createArgs = @('release', 'create', $tag, '--verify-tag', '--title', $tag, '--notes-file', $notesFile)
+            if ($env:RELEASE_PRERELEASE -eq 'true') { $createArgs += '--prerelease' }
+            gh @createArgs
             if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
           } else {
-            gh release edit $tag --notes-file $notesFile
+            gh release edit $tag --notes-file $notesFile "--prerelease=$env:RELEASE_PRERELEASE"
             if ($LASTEXITCODE -ne 0) { throw 'Release notes update failed' }
           }
           $assets = @(Get-ChildItem -LiteralPath signed -File | ForEach-Object { $_.FullName })
