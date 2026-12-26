@@ -17,8 +17,12 @@ This repository provides three labels:
 
 Use the **Ecosystem delivery record** issue form in this repository. Keep one
 current issue per repository when records are maintained individually. The initial
-organization-wide issue is a consolidated 18-repository baseline and may link to
+organization-wide issue is a consolidated 17-repository baseline and may link to
 those per-repository records as they are created.
+
+Current baseline: [ecosystem delivery issue #9](https://github.com/WPBase-MobileCore/.github/issues/9).
+The related [UWP-2017 runner blocker #8](https://github.com/WPBase-MobileCore/.github/issues/8)
+records unverified legacy runner capacity without claiming that a runner exists.
 
 Required evidence:
 
